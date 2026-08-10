@@ -22,7 +22,7 @@ export const Sidebar: FC = () => {
 
         <nav className="nav-list">
           {navItems.map((item) => (
-            <button key={item.label} className={`nav-item ${item.active ? 'active' : ''}`}>
+            <button key={item.label} className={`nav-item ${item.active ? 'active' : ''}`} aria-current={item.active ? 'page' : undefined} type="button">
               {item.label}
             </button>
           ))}

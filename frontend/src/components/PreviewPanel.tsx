@@ -3,9 +3,10 @@ import type { SearchResultItem } from '../data/mockResults';
 
 type PreviewPanelProps = {
   result: SearchResultItem;
+  onAction: (action: string) => void;
 };
 
-export const PreviewPanel: FC<PreviewPanelProps> = ({ result }) => {
+export const PreviewPanel: FC<PreviewPanelProps> = ({ result, onAction }) => {
   return (
     <aside className="preview-panel">
       <div className="preview-header">
@@ -45,9 +46,9 @@ export const PreviewPanel: FC<PreviewPanelProps> = ({ result }) => {
       </div>
 
       <div className="preview-actions">
-        <button className="action-button primary">Open File</button>
-        <button className="action-button">Reveal in Folder</button>
-        <button className="action-button">Copy Path</button>
+        <button className="action-button primary" onClick={() => onAction(`Opened ${result.name}`)} type="button">Open File</button>
+        <button className="action-button" onClick={() => onAction(`Revealed ${result.name} in its folder`)} type="button">Reveal in Folder</button>
+        <button className="action-button" onClick={() => onAction(`Copied path for ${result.name}`)} type="button">Copy Path</button>
       </div>
     </aside>
   );
