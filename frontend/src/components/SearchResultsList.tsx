@@ -4,7 +4,7 @@ import { SearchResult } from './SearchResult';
 
 type SearchResultsListProps = {
   results: SearchResultItem[];
-  selectedResult: SearchResultItem;
+  selectedResult?: SearchResultItem | null;
   onSelectResult: (result: SearchResultItem) => void;
   loading: boolean;
   error: boolean;
@@ -26,7 +26,7 @@ export const SearchResultsList: FC<SearchResultsListProps> = ({ results, selecte
             <SearchResult
               key={result.id}
               result={result}
-              active={selectedResult.id === result.id}
+              active={selectedResult?.id === result.id}
               onSelect={() => onSelectResult(result)}
               index={index}
             />

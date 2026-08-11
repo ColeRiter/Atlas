@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { mockResults, type SearchResultItem } from './data/mockResults';
+import { invoke } from '@tauri-apps/api/core';
+import type { SearchResultItem } from './data/mockResults';
 import { Header } from './components/Header';
 import { PreviewPanel } from './components/PreviewPanel';
 import { SearchBar } from './components/SearchBar';
@@ -8,32 +9,55 @@ import { Sidebar } from './components/Sidebar';
 import { StatusCard } from './components/StatusCard';
 import { Toast } from './components/Toast';
 
+const BACKEND_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000';
 const suggestions = ['Docker', 'Resume', 'Azure', 'React', 'Taxes', 'Kubernetes'];
 
 function App() {
-  const [selectedResult, setSelectedResult] = useState<SearchResultItem>(mockResults[0]);
+  const [selectedResult, setSelectedResult] = useState<SearchResultItem | null>(null);
+  const [results, setResults] = useState<SearchResultItem[]>([]);
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState('');
+  const [searchError, setSearchError] = useState(false);
 
-  const filteredResults = useMemo(() => {
-    if (!query.trim()) {
-      return mockResults.slice(0, 8);
-    }
-
-    const normalizedQuery = query.toLowerCase();
-    return mockResults.filter((item) => {
-      const haystack = `${item.name} ${item.path} ${item.preview}`.toLowerCase();
-      return haystack.includes(normalizedQuery);
-    });
-  }, [query]);
-
-  const searchError = query.trim().toLowerCase() === 'simulate error';
+  const filteredResults = useMemo(() => results, [results]);
 
   useEffect(() => {
-    setIsSearching(Boolean(query.trim()));
-    const timer = window.setTimeout(() => setIsSearching(false), 450);
+    if (!query.trim()) {
+      setResults([]);
+      setSearchError(false);
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+    setSearchError(false);
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`${BACKEND_URL}/search`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, top: 20, rerank: true }),
+        });
+
+        if (!response.ok) {
+          throw new Error('Search failed');
+        }
+
+        const searchResults = await response.json();
+        setResults(searchResults);
+        if (searchResults.length > 0) {
+          setSelectedResult(searchResults[0]);
+        }
+      } catch (error) {
+        setSearchError(true);
+        setResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 350);
+
     return () => window.clearTimeout(timer);
   }, [query]);
 
@@ -44,10 +68,15 @@ function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (!filteredResults.some((result) => result.id === selectedResult.id) && filteredResults[0]) {
+    if (!filteredResults.length) {
+      setSelectedResult(null);
+      return;
+    }
+
+    if (!selectedResult || !filteredResults.some((result) => result.id === selectedResult.id)) {
       setSelectedResult(filteredResults[0]);
     }
-  }, [filteredResults, selectedResult.id]);
+  }, [filteredResults, selectedResult]);
 
   const navigateResults = (direction: 'next' | 'previous') => {
     if (!filteredResults.length) return;
@@ -57,13 +86,48 @@ function App() {
     setSelectedResult(filteredResults[nextIndex]);
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     setRefreshing(true);
-    setToast('Refreshing mock index...');
-    window.setTimeout(() => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/refresh`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        throw new Error('Refresh failed');
+      }
+      setToast('Index refreshed successfully');
+    } catch (error) {
+      setToast('Unable to refresh the index.');
+    } finally {
       setRefreshing(false);
-      setToast('Index is up to date');
-    }, 900);
+    }
+  };
+
+  const handleOpenFile = async (path: string) => {
+    try {
+      await invoke('open_file', { path });
+      setToast(`Opened ${path}`);
+    } catch (error) {
+      setToast('Unable to open this file.');
+    }
+  };
+
+  const handleRevealFolder = async (path: string) => {
+    try {
+      await invoke('reveal_in_folder', { path });
+      setToast(`Revealed ${path}`);
+    } catch (error) {
+      setToast('Unable to reveal this file in the folder.');
+    }
+  };
+
+  const handleCopyPath = async (path: string) => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setToast('Path copied to clipboard');
+    } catch (error) {
+      setToast('Unable to copy path.');
+    }
   };
 
   return (
@@ -102,7 +166,18 @@ function App() {
             />
           </div>
 
-          <PreviewPanel result={selectedResult} onAction={setToast} />
+          {selectedResult ? (
+            <PreviewPanel
+              result={selectedResult}
+              onOpenFile={handleOpenFile}
+              onRevealFolder={handleRevealFolder}
+              onCopyPath={handleCopyPath}
+            />
+          ) : (
+            <div className="preview-panel empty-state">
+              <p>Search for files to see a preview.</p>
+            </div>
+          )}
         </section>
       </main>
       {toast && <Toast message={toast} />}

@@ -1,1 +1,4 @@
-# Add backend dependencies here
+fastapi>=0.100.0
+uvicorn>=0.23.0
+openai>=1.0.0
+pydantic>=2.6.0
