@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-import json
 import mimetypes
 import os
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
-
-import openai
-
-from datetime import datetime
 
 DEFAULT_TEXT_EXTENSIONS = {
     ".txt",
@@ -43,6 +39,16 @@ DEFAULT_TEXT_EXTENSIONS = {
     ".env",
 }
 
+METADATA_ONLY_EXTENSIONS = {
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+    ".ppt",
+    ".zip",
+    ".rar",
+}
+
 EXCLUDED_DIRECTORIES = {
     "Windows",
     "Program Files",
@@ -67,10 +73,15 @@ MAX_FILE_SIZE_BYTES = 5_000_000
 class FileEntry:
     path: str
     name: str
-    modified: float
+    modified_ts: float
+    modified: str
     size: int
     snippet: str = ""
     score: float = 0.0
+    type: str = "File"
+    icon: str = "📄"
+    accent: str = "#7c3aed"
+    metadata: List[str] = field(default_factory=list)
 
 
 class FileIndexer:
@@ -118,14 +129,22 @@ class FileIndexer:
                 filepath = Path(root_dir) / filename
                 if not self._include_file(filepath):
                     continue
-                snippet = self._read_snippet(filepath)
+                file_stat = filepath.stat()
+                modified_ts = file_stat.st_mtime
+                file_type = self._file_type(filepath)
+                snippet = self._read_snippet(filepath) if filepath.suffix.lower() in DEFAULT_TEXT_EXTENSIONS else ""
                 self.entries.append(
                     FileEntry(
                         path=str(filepath),
                         name=filename,
-                        modified=filepath.stat().st_mtime,
-                        size=filepath.stat().st_size,
+                        modified_ts=modified_ts,
+                        modified=self._format_modified(modified_ts),
+                        size=file_stat.st_size,
                         snippet=snippet,
+                        type=file_type,
+                        icon=self._icon_for_type(file_type),
+                        accent=self._accent_for_type(file_type),
+                        metadata=self._metadata_for_path(filepath, file_stat.st_size, modified_ts),
                     )
                 )
 
@@ -140,7 +159,7 @@ class FileIndexer:
             return False
 
         suffix = path.suffix.lower()
-        if suffix in DEFAULT_TEXT_EXTENSIONS:
+        if suffix in DEFAULT_TEXT_EXTENSIONS or suffix in METADATA_ONLY_EXTENSIONS:
             return True
 
         guessed, _ = mimetypes.guess_type(str(path))
@@ -164,6 +183,121 @@ class FileIndexer:
     @staticmethod
     def _normalize(text: str) -> str:
         return re.sub(r"\s+", " ", text.lower()).strip()
+
+    @staticmethod
+    def _format_modified(timestamp: float) -> str:
+        return datetime.fromtimestamp(timestamp).strftime("%b %d, %Y")
+
+    @staticmethod
+    def _file_type(path: Path) -> str:
+        suffix = path.suffix.lower()
+        mapping = {
+            ".md": "Markdown",
+            ".txt": "Text",
+            ".py": "Python",
+            ".json": "JSON",
+            ".csv": "CSV",
+            ".log": "Log",
+            ".html": "HTML",
+            ".htm": "HTML",
+            ".js": "JavaScript",
+            ".ts": "TypeScript",
+            ".jsx": "React",
+            ".tsx": "React",
+            ".rs": "Rust",
+            ".java": "Java",
+            ".c": "C",
+            ".cpp": "C++",
+            ".h": "Header",
+            ".sh": "Shell",
+            ".bat": "Batch",
+            ".ps1": "PowerShell",
+            ".xml": "XML",
+            ".cfg": "Config",
+            ".env": "Env",
+            ".yml": "YAML",
+            ".yaml": "YAML",
+            ".toml": "TOML",
+            ".jpg": "Image",
+            ".jpeg": "Image",
+            ".png": "Image",
+            ".gif": "Image",
+            ".pdf": "PDF",
+            ".docx": "Word",
+            ".xlsx": "Excel",
+        }
+        return mapping.get(suffix, suffix.upper().lstrip('.') or "File")
+
+    @staticmethod
+    def _icon_for_type(file_type: str) -> str:
+        icons = {
+            "Markdown": "📝",
+            "Text": "📄",
+            "Python": "🐍",
+            "JSON": "🧾",
+            "CSV": "📑",
+            "Log": "📋",
+            "HTML": "🌐",
+            "JavaScript": "✨",
+            "TypeScript": "🔷",
+            "React": "⚛️",
+            "Rust": "🦀",
+            "Java": "☕",
+            "C": "🔧",
+            "C++": "🚀",
+            "Shell": "💻",
+            "Batch": "📄",
+            "PowerShell": "🔷",
+            "XML": "📜",
+            "Config": "⚙️",
+            "Env": "🔒",
+            "YAML": "📘",
+            "TOML": "📘",
+            "Image": "🖼️",
+            "PDF": "📄",
+            "Word": "📄",
+            "Excel": "📊",
+        }
+        return icons.get(file_type, "📄")
+
+    @staticmethod
+    def _accent_for_type(file_type: str) -> str:
+        accents = {
+            "Markdown": "#a78bfa",
+            "Text": "#60a5fa",
+            "Python": "#10b981",
+            "JSON": "#f97316",
+            "CSV": "#f59e0b",
+            "Log": "#64748b",
+            "HTML": "#f43f5e",
+            "JavaScript": "#facc15",
+            "TypeScript": "#22d3ee",
+            "React": "#38bdf8",
+            "Rust": "#f97316",
+            "Java": "#f97316",
+            "C": "#2563eb",
+            "C++": "#2563eb",
+            "Shell": "#4ade80",
+            "PowerShell": "#0ea5e9",
+            "XML": "#fb7185",
+            "Config": "#7c3aed",
+            "Env": "#7c3aed",
+            "YAML": "#22c55e",
+            "TOML": "#22c55e",
+            "Image": "#f87171",
+            "PDF": "#f472b6",
+            "Word": "#60a5fa",
+            "Excel": "#14b8a6",
+        }
+        return accents.get(file_type, "#7c3aed")
+
+    @staticmethod
+    def _metadata_for_path(path: Path, size: int, modified_ts: float) -> List[str]:
+        metadata = [
+            f"{int(size / 1024)} KB",
+            path.suffix.lower().lstrip(".") or "file",
+        ]
+        return metadata
 
     def search(self, query: str, top: int = 20) -> List[FileEntry]:
         normalized_query = self._normalize(query)
@@ -196,61 +330,3 @@ class FileIndexer:
         return candidates[:top]
 
 
-class LLMClient:
-    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o-mini") -> None:
-        key = api_key or os.environ.get("OPENAI_API_KEY")
-        if not key:
-            raise ValueError("OPENAI_API_KEY must be set to use LLM reranking")
-        openai.api_key = key
-        self.model = model
-
-    def rerank(self, query: str, candidates: List[FileEntry]) -> List[FileEntry]:
-        if not candidates:
-            return candidates
-
-        safe_candidates = [
-            {
-                "name": candidate.name,
-                "path": candidate.path,
-                "snippet": candidate.snippet,
-                "score": candidate.score,
-            }
-            for candidate in candidates
-        ]
-
-        system_prompt = (
-            "You are a secure local search assistant. Use only the provided file names, paths, and snippets to rank relevance. "
-            "Do not expose any full file contents beyond a brief safe snippet, and do not invent additional file data."
-        )
-        user_prompt = (
-            "Rank these candidate results for the search query below. Return a JSON array of objects with path and score only. "
-            "Do not include any text outside the JSON array.\n\n"
-            f"Query: {query}\n\n"
-            f"Candidates: {json.dumps(safe_candidates, ensure_ascii=False)}"
-        )
-
-        response = openai.ChatCompletion.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.0,
-            max_tokens=300,
-        )
-
-        text = response.choices[0].message.content.strip()
-        try:
-            ranking = json.loads(text)
-        except json.JSONDecodeError:
-            return candidates
-
-        ordered = []
-        lookup = {candidate.path: candidate for candidate in candidates}
-        for item in ranking:
-            path = item.get("path")
-            if path in lookup:
-                ordered.append(lookup[path])
-
-        ordered.extend([candidate for candidate in candidates if candidate.path not in {item.path for item in ordered}])
-        return ordered

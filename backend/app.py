@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import List, Optional
 
@@ -5,23 +6,27 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from search import FileIndexer, LLMClient
+from search import FileIndexer
 
 
 class SearchRequest(BaseModel):
     query: str
     top: Optional[int] = 20
-    rerank: Optional[bool] = True
+    rerank: Optional[bool] = False
 
 
 class SearchResponseItem(BaseModel):
     id: str
     path: str
     name: str
-    modified: float
+    modified: str
     size: int
-    snippet: str
+    preview: str
     score: float
+    type: str
+    icon: str
+    accent: str
+    metadata: List[str]
 
 
 class RefreshResponse(BaseModel):
@@ -32,14 +37,25 @@ class RefreshResponse(BaseModel):
 app = FastAPI(title="Atlas Local Search")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+def get_scan_roots() -> List[Path]:
+    raw_roots = os.environ.get("ATLAS_SCAN_ROOTS", "").strip()
+    if not raw_roots:
+        return FileIndexer.default_roots()
+
+    parsed = [Path(root.strip()).expanduser() for root in raw_roots.split(";") if root.strip()]
+    valid_roots = [root for root in parsed if root.exists() and os.access(root, os.R_OK)]
+    return valid_roots or FileIndexer.default_roots()
+
+
 indexer = FileIndexer()
-indexer.refresh(FileIndexer.default_roots())
+indexer.refresh(get_scan_roots())
 
 
 @app.get("/health")
@@ -49,7 +65,7 @@ def health() -> dict:
 
 @app.post("/refresh", response_model=RefreshResponse)
 def refresh() -> RefreshResponse:
-    indexer.refresh(FileIndexer.default_roots())
+    indexer.refresh(get_scan_roots())
     return RefreshResponse(entries=len(indexer.entries), refreshed=True)
 
 
@@ -60,13 +76,6 @@ def search(request: SearchRequest) -> List[SearchResponseItem]:
 
     results = indexer.search(request.query, top=request.top)
 
-    if request.rerank:
-        try:
-            llm = LLMClient()
-            results = llm.rerank(request.query, results)
-        except ValueError:
-            pass
-
     return [
         SearchResponseItem(
             id=result.path,
@@ -74,8 +83,12 @@ def search(request: SearchRequest) -> List[SearchResponseItem]:
             name=result.name,
             modified=result.modified,
             size=result.size,
-            snippet=result.snippet,
+            preview=result.snippet,
             score=result.score,
+            type=result.type,
+            icon=result.icon,
+            accent=result.accent,
+            metadata=result.metadata,
         )
         for result in results
     ]

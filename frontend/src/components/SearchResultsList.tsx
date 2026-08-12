@@ -18,7 +18,7 @@ export const SearchResultsList: FC<SearchResultsListProps> = ({ results, selecte
         <span>{results.length} matches</span>
       </div>
       {loading && <div className="state-panel"><span className="loading-dot" /> Searching your index...</div>}
-      {!loading && error && <div className="state-panel error-state"><strong>Search unavailable</strong><span>Atlas could not read the mock index. Try again in a moment.</span></div>}
+      {!loading && error && <div className="state-panel error-state"><strong>Search unavailable</strong><span>Atlas could not connect to the search backend. Check that the backend is running on localhost:8000.</span></div>}
       {!loading && !error && results.length === 0 && <div className="state-panel"><strong>No matches found</strong><span>Try a broader phrase or choose one of the suggestions above.</span></div>}
       {!loading && !error && results.length > 0 && (
         <div className="results-list" role="listbox" aria-label="Search results">

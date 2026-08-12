@@ -1,5 +1,5 @@
 export type SearchResultItem = {
-  id: number;
+  id: string | number;
   name: string;
   path: string;
   type: string;

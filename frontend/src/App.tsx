@@ -38,7 +38,7 @@ function App() {
         const response = await fetch(`${BACKEND_URL}/search`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, top: 20, rerank: true }),
+          body: JSON.stringify({ query, top: 20, rerank: false }),
         });
 
         if (!response.ok) {
