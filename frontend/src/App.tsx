@@ -20,6 +20,11 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState('');
   const [searchError, setSearchError] = useState(false);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAnswer, setAiAnswer] = useState('');
+  const [aiSources, setAiSources] = useState<Array<{ path: string; name: string; type: string; score: number }>>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
 
   const filteredResults = useMemo(() => results, [results]);
 
@@ -130,6 +135,53 @@ function App() {
     }
   };
 
+  const handleAskAtlas = async (questionOverride?: string) => {
+    const question = (questionOverride ?? aiQuestion).trim();
+    if (!question) {
+      setAiError('Type a question to ask Atlas.');
+      return;
+    }
+
+    setAiLoading(true);
+    setAiError('');
+
+    try {
+      const response = await fetch(`${BACKEND_URL}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, top: 5 }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Unable to query the Atlas AI backend');
+      }
+
+      const data = await response.json();
+      setAiAnswer(data.answer ?? '');
+      setAiSources(data.sources ?? []);
+      if (!questionOverride) {
+        setAiQuestion(question);
+      }
+      setToast('Atlas answered your question');
+    } catch (error) {
+      setAiAnswer('');
+      setAiSources([]);
+      setAiError('Atlas could not answer that question right now.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleAskAboutSelectedFile = async () => {
+    if (!selectedResult) {
+      setAiError('Select a file first to ask Atlas about it.');
+      return;
+    }
+
+    const question = `Summarize this file and tell me what matters most: ${selectedResult.name} located at ${selectedResult.path}`;
+    await handleAskAtlas(question);
+  };
+
   return (
     <div className="app-shell">
       <Sidebar />
@@ -152,6 +204,43 @@ function App() {
               onNavigate={navigateResults}
             />
 
+            <div className="ai-panel">
+              <div className="ai-panel-header">
+                <h3>Ask Atlas</h3>
+                <button className="ghost-button" onClick={() => handleAskAtlas()} disabled={aiLoading} type="button">
+                  {aiLoading ? 'Thinking...' : 'Ask'}
+                </button>
+              </div>
+              <div className="ai-input-row">
+                <input
+                  value={aiQuestion}
+                  onChange={(event) => setAiQuestion(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void handleAskAtlas();
+                    }
+                  }}
+                  placeholder="Ask a natural-language question about your files..."
+                  aria-label="Ask Atlas a question"
+                />
+              </div>
+              {aiError && <p className="ai-error">{aiError}</p>}
+              {aiAnswer && (
+                <div className="ai-answer">
+                  <p className="label">Answer</p>
+                  <p>{aiAnswer}</p>
+                  {aiSources.length > 0 && (
+                    <div className="source-list">
+                      {aiSources.map((source) => (
+                        <span key={source.path} className="source-chip">{source.name}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="toolbar-row">
               <p className="helper-text" id="search-help">Try searching for files, screenshots, notes, or documents.</p>
               <StatusCard />
@@ -172,6 +261,7 @@ function App() {
               onOpenFile={handleOpenFile}
               onRevealFolder={handleRevealFolder}
               onCopyPath={handleCopyPath}
+              onAskAboutFile={handleAskAboutSelectedFile}
             />
           ) : (
             <div className="preview-panel empty-state">

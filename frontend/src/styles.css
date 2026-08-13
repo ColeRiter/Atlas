@@ -245,6 +245,76 @@ input:focus-visible {
   color: white;
 }
 
+.ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(9, 16, 34, 0.72);
+}
+
+.ai-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-panel-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.ai-input-row {
+  display: flex;
+  gap: 10px;
+}
+
+.ai-input-row input {
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: rgba(15, 23, 42, 0.8);
+  color: white;
+}
+
+.ai-error {
+  margin: 0;
+  color: #fda4af;
+  font-size: 0.92rem;
+}
+
+.ai-answer {
+  border: 1px solid rgba(103, 232, 249, 0.2);
+  background: rgba(8, 47, 73, 0.22);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: #dbeafe;
+}
+
+.ai-answer p {
+  margin: 0;
+}
+
+.source-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.source-chip {
+  border-radius: 999px;
+  padding: 5px 8px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+  font-size: 0.76rem;
+}
+
 .search-icon {
   font-size: 1.15rem;
 }

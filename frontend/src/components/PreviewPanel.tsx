@@ -6,9 +6,10 @@ type PreviewPanelProps = {
   onOpenFile: (path: string) => void;
   onRevealFolder: (path: string) => void;
   onCopyPath: (path: string) => void;
+  onAskAboutFile?: (path: string) => void;
 };
 
-export const PreviewPanel: FC<PreviewPanelProps> = ({ result, onOpenFile, onRevealFolder, onCopyPath }) => {
+export const PreviewPanel: FC<PreviewPanelProps> = ({ result, onOpenFile, onRevealFolder, onCopyPath, onAskAboutFile }) => {
   return (
     <aside className="preview-panel">
       <div className="preview-header">
@@ -51,6 +52,9 @@ export const PreviewPanel: FC<PreviewPanelProps> = ({ result, onOpenFile, onReve
         <button className="action-button primary" onClick={() => onOpenFile(result.path)} type="button">Open File</button>
         <button className="action-button" onClick={() => onRevealFolder(result.path)} type="button">Reveal in Folder</button>
         <button className="action-button" onClick={() => onCopyPath(result.path)} type="button">Copy Path</button>
+        {onAskAboutFile && (
+          <button className="action-button" onClick={() => onAskAboutFile(result.path)} type="button">Ask Atlas</button>
+        )}
       </div>
     </aside>
   );

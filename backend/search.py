@@ -7,7 +7,9 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+
+from llm import LocalFallbackProvider
 
 DEFAULT_TEXT_EXTENSIONS = {
     ".txt",
@@ -28,7 +30,7 @@ DEFAULT_TEXT_EXTENSIONS = {
     ".tsx",
     ".rs",
     ".java",
-    ".c",
+    ".c", 
     ".cpp",
     ".h",
     ".sh",
@@ -328,5 +330,62 @@ class FileIndexer:
         candidates = [entry for entry in self.entries if entry.score > 0]
         candidates.sort(key=lambda item: item.score, reverse=True)
         return candidates[:top]
+
+
+class LLMClient:
+    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o-mini") -> None:
+        self.provider = LocalFallbackProvider()
+        try:
+            from llm import OpenAIProvider
+
+            self.provider = OpenAIProvider(api_key=api_key, model=model)
+        except (ImportError, RuntimeError, ValueError):
+            self.provider = LocalFallbackProvider()
+
+    def rerank(self, query: str, results: List[FileEntry]) -> List[FileEntry]:
+        if not results:
+            return results
+        ranked = sorted(results, key=lambda item: (item.score, len(item.snippet)), reverse=True)
+        return ranked
+
+    def answer(self, question: str, context: List[str], sources: List[Dict[str, Any]]) -> str:
+        return self.provider.answer(question, context, sources)
+
+
+class RAGPipeline:
+    def __init__(self, indexer: FileIndexer, llm_client: Optional[LLMClient] = None) -> None:
+        self.indexer = indexer
+        self.llm_client = llm_client or LLMClient()
+
+    def _build_context(self, question: str, top: int = 5) -> List[Dict[str, Any]]:
+        matches = self.indexer.search(question, top=top)
+        if not matches:
+            return []
+
+        source_docs: List[Dict[str, Any]] = []
+        for match in matches:
+            snippet = match.snippet.strip() or "No preview available."
+            source_docs.append(
+                {
+                    "path": match.path,
+                    "name": match.name,
+                    "type": match.type,
+                    "score": match.score,
+                    "snippet": snippet,
+                }
+            )
+        return source_docs
+
+    def answer_question(self, question: str, top: int = 5) -> Dict[str, Any]:
+        documents = self._build_context(question, top=top)
+        context = [f"[{doc['path']}] {doc['snippet']}" for doc in documents]
+        sources = [{"path": doc["path"], "name": doc["name"], "type": doc["type"], "score": doc["score"]} for doc in documents]
+
+        answer = self.llm_client.answer(question, context, sources)
+        return {
+            "answer": answer,
+            "sources": sources,
+            "context": context,
+        }
 
 

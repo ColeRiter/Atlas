@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from search import FileIndexer
+from search import FileIndexer, RAGPipeline
 
 
 class SearchRequest(BaseModel):
@@ -34,6 +34,16 @@ class RefreshResponse(BaseModel):
     refreshed: bool
 
 
+class AskRequest(BaseModel):
+    question: str
+    top: Optional[int] = 5
+
+
+class AskResponse(BaseModel):
+    answer: str
+    sources: List[dict]
+
+
 app = FastAPI(title="Atlas Local Search")
 app.add_middleware(
     CORSMiddleware,
@@ -56,6 +66,7 @@ def get_scan_roots() -> List[Path]:
 
 indexer = FileIndexer()
 indexer.refresh(get_scan_roots())
+rag_pipeline = RAGPipeline(indexer=indexer)
 
 
 @app.get("/health")
@@ -92,4 +103,13 @@ def search(request: SearchRequest) -> List[SearchResponseItem]:
         )
         for result in results
     ]
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask(request: AskRequest) -> AskResponse:
+    if not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question must not be empty")
+
+    response = rag_pipeline.answer_question(request.question, top=request.top or 5)
+    return AskResponse(answer=response["answer"], sources=response["sources"])
 
