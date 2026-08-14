@@ -12,6 +12,14 @@ import { Toast } from './components/Toast';
 const BACKEND_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000';
 const suggestions = ['Docker', 'Resume', 'Azure', 'React', 'Taxes', 'Kubernetes'];
 
+type AiSource = {
+  path: string;
+  name: string;
+  type: string;
+  score: number;
+  snippets?: string[];
+};
+
 function App() {
   const [selectedResult, setSelectedResult] = useState<SearchResultItem | null>(null);
   const [results, setResults] = useState<SearchResultItem[]>([]);
@@ -22,7 +30,7 @@ function App() {
   const [searchError, setSearchError] = useState(false);
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiAnswer, setAiAnswer] = useState('');
-  const [aiSources, setAiSources] = useState<Array<{ path: string; name: string; type: string; score: number }>>([]);
+  const [aiSources, setAiSources] = useState<AiSource[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
 
@@ -85,7 +93,9 @@ function App() {
 
   const navigateResults = (direction: 'next' | 'previous') => {
     if (!filteredResults.length) return;
-    const currentIndex = filteredResults.findIndex((result) => result.id === selectedResult.id);
+    const currentIndex = selectedResult
+      ? filteredResults.findIndex((result) => result.id === selectedResult.id)
+      : 0;
     const offset = direction === 'next' ? 1 : -1;
     const nextIndex = (Math.max(currentIndex, 0) + offset + filteredResults.length) % filteredResults.length;
     setSelectedResult(filteredResults[nextIndex]);
@@ -178,15 +188,43 @@ function App() {
       return;
     }
 
-    const question = `Summarize this file and tell me what matters most: ${selectedResult.name} located at ${selectedResult.path}`;
-    await handleAskAtlas(question);
+    setAiLoading(true);
+    setAiError('');
+
+    try {
+      const response = await fetch(`${BACKEND_URL}/summarize/file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: selectedResult.path,
+          question: 'Summarize this file, explain what it does, and identify important functions or classes.',
+          top: 6,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Unable to summarize this file');
+      }
+
+      const data = await response.json();
+      setAiQuestion(`What matters most in ${selectedResult.name}?`);
+      setAiAnswer(data.answer ?? '');
+      setAiSources(data.sources ?? []);
+      setToast('Atlas summarized the selected file');
+    } catch (error) {
+      setAiAnswer('');
+      setAiSources([]);
+      setAiError('Atlas could not summarize that file right now.');
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   return (
     <div className="app-shell">
       <Sidebar />
       <main className="main-panel">
-        <Header onSettings={() => setToast('Settings are coming next')} onRefresh={handleRefresh} refreshing={refreshing} />
+        <Header onRefresh={handleRefresh} refreshing={refreshing} />
         <section className="content-area">
           <div className="content-main">
             <div className="search-header">
@@ -233,7 +271,26 @@ function App() {
                   {aiSources.length > 0 && (
                     <div className="source-list">
                       {aiSources.map((source) => (
-                        <span key={source.path} className="source-chip">{source.name}</span>
+                        <button
+                          key={source.path}
+                          className="source-chip"
+                          onClick={() => handleOpenFile(source.path)}
+                          title={source.path}
+                          type="button"
+                        >
+                          <span>{source.name}</span>
+                          <small>{Math.round(source.score * 10) / 10}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {aiSources.some((source) => source.snippets?.length) && (
+                    <div className="snippet-list">
+                      {aiSources.filter((source) => source.snippets?.length).slice(0, 3).map((source) => (
+                        <div key={`${source.path}-snippet`} className="source-snippet">
+                          <strong>{source.name}</strong>
+                          <p>{source.snippets?.[0]}</p>
+                        </div>
                       ))}
                     </div>
                   )}

@@ -31,7 +31,8 @@ class OpenAIProvider(LLMProvider):
 
         prompt = (
             "You are Atlas, a local file assistant. Answer using only the local file context provided below. "
-            "If the context is insufficient, say so clearly. Do not invent files or facts.\n\n"
+            "If the context is insufficient, say so clearly. Do not invent files or facts. "
+            "End with a concise Sources section containing only paths from Reference paths.\n\n"
             f"Question: {question}\n\n"
             f"Relevant file context:\n{context_text}\n\n"
             f"Reference paths: {source_names}"
@@ -55,8 +56,12 @@ class LocalFallbackProvider(LLMProvider):
         if not context:
             return "I couldn't find any local files relevant to that question."
 
-        first = context[0]
+        snippets = "\n\n".join(item[:350] for item in context[:2])
+        source_lines = "\n".join(f"- {source.get('path', 'unknown')}" for source in sources[:5])
         return (
-            f"I found relevant local files for this question. The strongest match appears to be: \n\n{first[:500]}\n\n"
-            "If you add a valid OpenAI API key, Atlas can use a full LLM to answer with source citations."
+            "I found local context that appears relevant, but no LLM provider is configured yet. "
+            "Here are the strongest retrieved snippets:\n\n"
+            f"{snippets}\n\n"
+            f"Sources:\n{source_lines}\n\n"
+            "Set ATLAS_OPENAI_API_KEY or OPENAI_API_KEY to enable full grounded answers."
         )

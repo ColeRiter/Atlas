@@ -6,7 +6,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from search import FileIndexer, RAGPipeline
+try:
+    from .search import FileIndexer, RAGPipeline
+except ImportError:  # pragma: no cover
+    from search import FileIndexer, RAGPipeline
 
 
 class SearchRequest(BaseModel):
@@ -44,6 +47,12 @@ class AskResponse(BaseModel):
     sources: List[dict]
 
 
+class SummaryRequest(BaseModel):
+    path: str
+    question: Optional[str] = None
+    top: Optional[int] = 8
+
+
 app = FastAPI(title="Atlas Local Search")
 app.add_middleware(
     CORSMiddleware,
@@ -71,7 +80,11 @@ rag_pipeline = RAGPipeline(indexer=indexer)
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "indexed_entries": len(indexer.entries)}
+    return {
+        "status": "ok",
+        "indexed_entries": len(indexer.entries),
+        "indexed_chunks": len(indexer.store.chunks),
+    }
 
 
 @app.post("/refresh", response_model=RefreshResponse)
@@ -85,7 +98,7 @@ def search(request: SearchRequest) -> List[SearchResponseItem]:
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query must not be empty")
 
-    results = indexer.search(request.query, top=request.top)
+    results = indexer.search(request.query, top=request.top or 20)
 
     return [
         SearchResponseItem(
@@ -111,5 +124,25 @@ def ask(request: AskRequest) -> AskResponse:
         raise HTTPException(status_code=400, detail="Question must not be empty")
 
     response = rag_pipeline.answer_question(request.question, top=request.top or 5)
+    return AskResponse(answer=response["answer"], sources=response["sources"])
+
+
+@app.post("/summarize/file", response_model=AskResponse)
+def summarize_file(request: SummaryRequest) -> AskResponse:
+    path = Path(request.path).expanduser()
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="File was not found")
+
+    response = rag_pipeline.summarize_file(str(path), question=request.question, top=request.top or 8)
+    return AskResponse(answer=response["answer"], sources=response["sources"])
+
+
+@app.post("/summarize/folder", response_model=AskResponse)
+def summarize_folder(request: SummaryRequest) -> AskResponse:
+    path = Path(request.path).expanduser()
+    if not path.exists() or not path.is_dir():
+        raise HTTPException(status_code=404, detail="Folder was not found")
+
+    response = rag_pipeline.summarize_folder(str(path), question=request.question, top=request.top or 10)
     return AskResponse(answer=response["answer"], sources=response["sources"])
 

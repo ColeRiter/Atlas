@@ -1,89 +1,85 @@
 from __future__ import annotations
 
-import mimetypes
 import os
-import re
-import sys
-from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 
-from llm import LocalFallbackProvider
+try:
+    from .database import InMemoryVectorStore
+    from .llm import LocalFallbackProvider
+    from .models import DocumentChunk, FileEntry, FileMetadata, SearchHit
+    from .parser import DocumentChunker, DocumentParser, make_snippet
+    from .scanner import MAX_FILE_SIZE_BYTES, default_roots, scan_roots
+except ImportError:  # pragma: no cover
+    from database import InMemoryVectorStore
+    from llm import LocalFallbackProvider
+    from models import DocumentChunk, FileEntry, FileMetadata, SearchHit
+    from parser import DocumentChunker, DocumentParser, make_snippet
+    from scanner import MAX_FILE_SIZE_BYTES, default_roots, scan_roots
 
-DEFAULT_TEXT_EXTENSIONS = {
-    ".txt",
-    ".md",
-    ".py",
-    ".json",
-    ".csv",
-    ".log",
-    ".ini",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".html",
-    ".htm",
-    ".js",
-    ".ts",
-    ".jsx",
-    ".tsx",
-    ".rs",
-    ".java",
-    ".c", 
-    ".cpp",
-    ".h",
-    ".sh",
-    ".bat",
-    ".ps1",
-    ".xml",
-    ".cfg",
-    ".env",
-}
-
-METADATA_ONLY_EXTENSIONS = {
-    ".pdf",
-    ".docx",
-    ".xlsx",
-    ".pptx",
-    ".ppt",
-    ".zip",
-    ".rar",
-}
-
-EXCLUDED_DIRECTORIES = {
-    "Windows",
-    "Program Files",
-    "Program Files (x86)",
-    "ProgramData",
-    "AppData",
-    "node_modules",
-    ".git",
-    ".ssh",
-    ".vscode",
-    ".idea",
-    "Library",
-    "System Volume Information",
-}
-
-MAX_SNIPPET_CHARS = 400
-MAX_READ_BYTES = 200_000
-MAX_FILE_SIZE_BYTES = 5_000_000
+MAX_CONTEXT_CHARS = 7_000
 
 
-@dataclass
-class FileEntry:
-    path: str
-    name: str
-    modified_ts: float
-    modified: str
-    size: int
-    snippet: str = ""
-    score: float = 0.0
-    type: str = "File"
-    icon: str = "📄"
-    accent: str = "#7c3aed"
-    metadata: List[str] = field(default_factory=list)
+def icon_for_type(file_type: str) -> str:
+    icons = {
+        "Markdown": "MD",
+        "Text": "TXT",
+        "Python": "PY",
+        "JSON": "{}",
+        "CSV": "CSV",
+        "Log": "LOG",
+        "HTML": "HTML",
+        "JavaScript": "JS",
+        "TypeScript": "TS",
+        "React": "RX",
+        "Java": "JAVA",
+        "C": "C",
+        "C++": "C++",
+        "Header": "H",
+        "Shell": "SH",
+        "PowerShell": "PS",
+        "XML": "XML",
+        "Config": "CFG",
+        "Env": "ENV",
+        "YAML": "YAML",
+        "TOML": "TOML",
+        "PDF": "PDF",
+        "Word": "DOC",
+        "Rich Text": "RTF",
+        "Excel": "XLS",
+    }
+    return icons.get(file_type, "FILE")
+
+
+def accent_for_type(file_type: str) -> str:
+    accents = {
+        "Markdown": "#a78bfa",
+        "Text": "#60a5fa",
+        "Python": "#10b981",
+        "JSON": "#f97316",
+        "CSV": "#f59e0b",
+        "Log": "#64748b",
+        "HTML": "#f43f5e",
+        "JavaScript": "#facc15",
+        "TypeScript": "#22d3ee",
+        "React": "#38bdf8",
+        "Java": "#f97316",
+        "C": "#2563eb",
+        "C++": "#2563eb",
+        "Shell": "#4ade80",
+        "PowerShell": "#0ea5e9",
+        "XML": "#fb7185",
+        "Config": "#7c3aed",
+        "Env": "#7c3aed",
+        "YAML": "#22c55e",
+        "TOML": "#22c55e",
+        "PDF": "#f472b6",
+        "Word": "#60a5fa",
+        "Rich Text": "#60a5fa",
+        "Excel": "#14b8a6",
+    }
+    return accents.get(file_type, "#7c3aed")
 
 
 class FileIndexer:
@@ -91,262 +87,189 @@ class FileIndexer:
         self.max_file_size = max_file_size
         self.entries: List[FileEntry] = []
         self.last_scan: float = 0.0
+        self.parser = DocumentParser()
+        self.chunker = DocumentChunker()
+        self.store = InMemoryVectorStore()
+        self._metadata_by_path: Dict[str, FileMetadata] = {}
+        self._signature_cache: Dict[str, tuple[float, int]] = {}
+        self._entry_by_path: Dict[str, FileEntry] = {}
 
     @staticmethod
     def default_roots() -> List[Path]:
-        roots: List[Path] = [Path.home()]
-        if sys.platform == "win32":
-            for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-                candidate = Path(f"{letter}:\\")
-                if candidate.exists() and os.access(candidate, os.R_OK):
-                    roots.append(candidate)
-        elif Path("/").exists():
-            roots.append(Path("/"))
-        unique_roots = []
-        seen = set()
-        for root in roots:
-            normalized = str(root.resolve()) if root.exists() else str(root)
-            if normalized not in seen:
-                seen.add(normalized)
-                unique_roots.append(root)
-        return unique_roots
+        return default_roots()
 
     def refresh(self, roots: Optional[List[Path]] = None) -> None:
-        self.entries = []
         scan_paths = roots or [Path.home()]
-        for root in scan_paths:
-            if not root.exists() or not os.access(root, os.R_OK):
+        seen_paths = set()
+
+        for metadata in scan_roots(scan_paths, max_file_size=self.max_file_size):
+            seen_paths.add(metadata.path)
+            cached_signature = self._signature_cache.get(metadata.path)
+            if cached_signature == metadata.signature and metadata.path in self._entry_by_path:
                 continue
-            self._scan_root(root)
-        self.last_scan = os.path.getmtime(scan_paths[0].as_posix()) if scan_paths else 0.0
+            self._index_file(metadata)
 
-    def _scan_root(self, root: Path) -> None:
-        for root_dir, dirnames, filenames in os.walk(root, topdown=True):
-            dirnames[:] = [
-                d
-                for d in dirnames
-                if d not in EXCLUDED_DIRECTORIES and not d.startswith("~") and not d.startswith(".")
-            ]
-            for filename in filenames:
-                filepath = Path(root_dir) / filename
-                if not self._include_file(filepath):
-                    continue
-                file_stat = filepath.stat()
-                modified_ts = file_stat.st_mtime
-                file_type = self._file_type(filepath)
-                snippet = self._read_snippet(filepath) if filepath.suffix.lower() in DEFAULT_TEXT_EXTENSIONS else ""
-                self.entries.append(
-                    FileEntry(
-                        path=str(filepath),
-                        name=filename,
-                        modified_ts=modified_ts,
-                        modified=self._format_modified(modified_ts),
-                        size=file_stat.st_size,
-                        snippet=snippet,
-                        type=file_type,
-                        icon=self._icon_for_type(file_type),
-                        accent=self._accent_for_type(file_type),
-                        metadata=self._metadata_for_path(filepath, file_stat.st_size, modified_ts),
-                    )
-                )
+        removed_paths = set(self._metadata_by_path) - seen_paths
+        for path in removed_paths:
+            self._metadata_by_path.pop(path, None)
+            self._signature_cache.pop(path, None)
+            self._entry_by_path.pop(path, None)
+            self.store.remove_path(path)
 
-    def _include_file(self, path: Path) -> bool:
-        if path.is_symlink() or not path.is_file():
-            return False
-        try:
-            size = path.stat().st_size
-        except OSError:
-            return False
-        if size > self.max_file_size:
-            return False
+        self.entries = sorted(self._entry_by_path.values(), key=lambda entry: entry.modified_ts, reverse=True)
+        self.last_scan = max((entry.modified_ts for entry in self.entries), default=0.0)
 
-        suffix = path.suffix.lower()
-        if suffix in DEFAULT_TEXT_EXTENSIONS or suffix in METADATA_ONLY_EXTENSIONS:
-            return True
+    def _index_file(self, metadata: FileMetadata) -> None:
+        document = self.parser.parse(metadata)
+        chunks = self.chunker.chunk(document)
+        self.store.remove_path(metadata.path)
+        self.store.upsert(chunks)
 
-        guessed, _ = mimetypes.guess_type(str(path))
-        if guessed and guessed.startswith("text"):
-            return True
+        snippet = make_snippet(document.text) if document.text else ""
+        entry = FileEntry(
+            path=metadata.path,
+            name=metadata.name,
+            modified_ts=metadata.modified_ts,
+            modified=metadata.modified,
+            size=metadata.size,
+            snippet=snippet,
+            type=metadata.type,
+            icon=icon_for_type(metadata.type),
+            accent=accent_for_type(metadata.type),
+            metadata=self._metadata_for_path(metadata),
+        )
+        self._metadata_by_path[metadata.path] = metadata
+        self._signature_cache[metadata.path] = metadata.signature
+        self._entry_by_path[metadata.path] = entry
 
-        return False
+    @staticmethod
+    def _metadata_for_path(metadata: FileMetadata) -> List[str]:
+        size_label = f"{max(1, int(metadata.size / 1024))} KB" if metadata.size else "0 KB"
+        return [size_label, metadata.extension.lstrip(".") or "file", metadata.modified]
 
-    def _read_snippet(self, path: Path) -> str:
-        try:
-            with path.open("rb") as handle:
-                raw_bytes = handle.read(MAX_READ_BYTES)
-            text = raw_bytes.decode("utf-8", errors="replace")
-            text = text.replace("\r\n", "\n").strip()
-            if len(text) > MAX_SNIPPET_CHARS:
-                text = text[:MAX_SNIPPET_CHARS].rsplit(" ", 1)[0] + "..."
-            return text
-        except OSError:
-            return ""
+    def search(self, query: str, top: int = 20, mode: str = "hybrid") -> List[FileEntry]:
+        hits = self.retrieve(query, top=top * 3, mode=mode)
+        best_by_path: Dict[str, SearchHit] = {}
+        for hit in hits:
+            previous = best_by_path.get(hit.chunk.path)
+            if previous is None or hit.score > previous.score:
+                best_by_path[hit.chunk.path] = hit
+
+        results_by_path: Dict[str, FileEntry] = {}
+        for path, hit in best_by_path.items():
+            entry = self._entry_by_path.get(path)
+            if not entry:
+                continue
+            results_by_path[path] = self._copy_entry(
+                entry,
+                score=round(hit.score, 3),
+                snippet=make_snippet(hit.chunk.text) or entry.snippet,
+            )
+
+        for entry in self._metadata_matches(query):
+            existing = results_by_path.get(entry.path)
+            if existing is None or entry.score > existing.score:
+                results_by_path[entry.path] = entry
+
+        results = list(results_by_path.values())
+        results.sort(key=lambda item: item.score, reverse=True)
+        return results[:top]
+
+    def _metadata_matches(self, query: str) -> List[FileEntry]:
+        normalized_query = self._normalize(query)
+        query_tokens = set(re.findall(r"[A-Za-z0-9_+#.-]+", normalized_query))
+        matches: List[FileEntry] = []
+        for entry in self.entries:
+            name_text = self._normalize(entry.name)
+            path_text = self._normalize(entry.path)
+            metadata_text = self._normalize(" ".join(entry.metadata))
+            score = 0.0
+
+            if normalized_query and normalized_query in name_text:
+                score += 18.0
+            if normalized_query and normalized_query in path_text:
+                score += 10.0
+            if normalized_query and normalized_query in metadata_text:
+                score += 2.0
+
+            for token in query_tokens:
+                if token in name_text:
+                    score += 4.0
+                if token in path_text:
+                    score += 2.0
+                if token in metadata_text:
+                    score += 0.5
+
+            if score:
+                snippet = entry.snippet or f"Matched by filename or path: {entry.path}"
+                matches.append(self._copy_entry(entry, score=round(score, 3), snippet=snippet))
+        return matches
 
     @staticmethod
     def _normalize(text: str) -> str:
         return re.sub(r"\s+", " ", text.lower()).strip()
 
     @staticmethod
-    def _format_modified(timestamp: float) -> str:
-        return datetime.fromtimestamp(timestamp).strftime("%b %d, %Y")
+    def _copy_entry(entry: FileEntry, score: float, snippet: str) -> FileEntry:
+        return FileEntry(
+            path=entry.path,
+            name=entry.name,
+            modified_ts=entry.modified_ts,
+            modified=entry.modified,
+            size=entry.size,
+            snippet=snippet,
+            score=score,
+            type=entry.type,
+            icon=entry.icon,
+            accent=entry.accent,
+            metadata=entry.metadata,
+        )
 
-    @staticmethod
-    def _file_type(path: Path) -> str:
-        suffix = path.suffix.lower()
-        mapping = {
-            ".md": "Markdown",
-            ".txt": "Text",
-            ".py": "Python",
-            ".json": "JSON",
-            ".csv": "CSV",
-            ".log": "Log",
-            ".html": "HTML",
-            ".htm": "HTML",
-            ".js": "JavaScript",
-            ".ts": "TypeScript",
-            ".jsx": "React",
-            ".tsx": "React",
-            ".rs": "Rust",
-            ".java": "Java",
-            ".c": "C",
-            ".cpp": "C++",
-            ".h": "Header",
-            ".sh": "Shell",
-            ".bat": "Batch",
-            ".ps1": "PowerShell",
-            ".xml": "XML",
-            ".cfg": "Config",
-            ".env": "Env",
-            ".yml": "YAML",
-            ".yaml": "YAML",
-            ".toml": "TOML",
-            ".jpg": "Image",
-            ".jpeg": "Image",
-            ".png": "Image",
-            ".gif": "Image",
-            ".pdf": "PDF",
-            ".docx": "Word",
-            ".xlsx": "Excel",
-        }
-        return mapping.get(suffix, suffix.upper().lstrip('.') or "File")
+    def retrieve(self, query: str, top: int = 8, mode: str = "hybrid") -> List[SearchHit]:
+        normalized_mode = mode.lower()
+        if normalized_mode == "keyword":
+            return self.store.keyword_search(query, top=top)
+        if normalized_mode == "semantic":
+            return self.store.semantic_search(query, top=top)
+        return self.store.hybrid_search(query, top=top)
 
-    @staticmethod
-    def _icon_for_type(file_type: str) -> str:
-        icons = {
-            "Markdown": "📝",
-            "Text": "📄",
-            "Python": "🐍",
-            "JSON": "🧾",
-            "CSV": "📑",
-            "Log": "📋",
-            "HTML": "🌐",
-            "JavaScript": "✨",
-            "TypeScript": "🔷",
-            "React": "⚛️",
-            "Rust": "🦀",
-            "Java": "☕",
-            "C": "🔧",
-            "C++": "🚀",
-            "Shell": "💻",
-            "Batch": "📄",
-            "PowerShell": "🔷",
-            "XML": "📜",
-            "Config": "⚙️",
-            "Env": "🔒",
-            "YAML": "📘",
-            "TOML": "📘",
-            "Image": "🖼️",
-            "PDF": "📄",
-            "Word": "📄",
-            "Excel": "📊",
-        }
-        return icons.get(file_type, "📄")
+    def chunks_for_file(self, path: str, question: str | None = None, top: int = 6) -> List[DocumentChunk]:
+        chunks = self.store.chunks_for_path(path)
+        if not question:
+            return chunks[:top]
+        hits = [hit for hit in self.store.hybrid_search(question, top=top * 4) if hit.chunk.path == path]
+        return [hit.chunk for hit in hits[:top]] or chunks[:top]
 
-    @staticmethod
-    def _accent_for_type(file_type: str) -> str:
-        accents = {
-            "Markdown": "#a78bfa",
-            "Text": "#60a5fa",
-            "Python": "#10b981",
-            "JSON": "#f97316",
-            "CSV": "#f59e0b",
-            "Log": "#64748b",
-            "HTML": "#f43f5e",
-            "JavaScript": "#facc15",
-            "TypeScript": "#22d3ee",
-            "React": "#38bdf8",
-            "Rust": "#f97316",
-            "Java": "#f97316",
-            "C": "#2563eb",
-            "C++": "#2563eb",
-            "Shell": "#4ade80",
-            "PowerShell": "#0ea5e9",
-            "XML": "#fb7185",
-            "Config": "#7c3aed",
-            "Env": "#7c3aed",
-            "YAML": "#22c55e",
-            "TOML": "#22c55e",
-            "Image": "#f87171",
-            "PDF": "#f472b6",
-            "Word": "#60a5fa",
-            "Excel": "#14b8a6",
-        }
-        return accents.get(file_type, "#7c3aed")
-
-    @staticmethod
-    def _metadata_for_path(path: Path, size: int, modified_ts: float) -> List[str]:
-        metadata = [
-            f"{int(size / 1024)} KB",
-            path.suffix.lower().lstrip(".") or "file",
-        ]
-        return metadata
-
-    def search(self, query: str, top: int = 20) -> List[FileEntry]:
-        normalized_query = self._normalize(query)
-        query_tokens = set(re.findall(r"\w+", normalized_query))
-        for entry in self.entries:
-            score = 0.0
-            name_text = self._normalize(entry.name)
-            path_text = self._normalize(entry.path)
-            snippet_text = self._normalize(entry.snippet)
-
-            if normalized_query in name_text:
-                score += 10.0
-            if normalized_query in path_text:
-                score += 8.0
-            if normalized_query in snippet_text:
-                score += 6.0
-
-            for token in query_tokens:
-                if token and token in name_text:
-                    score += 2.0
-                if token and token in path_text:
-                    score += 1.5
-                if token and token in snippet_text:
-                    score += 1.0
-
-            entry.score = score
-
-        candidates = [entry for entry in self.entries if entry.score > 0]
-        candidates.sort(key=lambda item: item.score, reverse=True)
-        return candidates[:top]
+    def chunks_for_folder(self, folder: str, question: str | None = None, top: int = 10) -> List[DocumentChunk]:
+        chunks = self.store.chunks_under_folder(folder)
+        if not question:
+            return chunks[:top]
+        folder_path = Path(folder)
+        hits = []
+        for hit in self.store.hybrid_search(question, top=top * 6):
+            try:
+                Path(hit.chunk.path).relative_to(folder_path)
+            except ValueError:
+                continue
+            hits.append(hit)
+        return [hit.chunk for hit in hits[:top]] or chunks[:top]
 
 
 class LLMClient:
-    def __init__(self, api_key: Optional[str] = None, model: str = "gpt-4o-mini") -> None:
+    def __init__(self, api_key: Optional[str] = None, model: str | None = None) -> None:
         self.provider = LocalFallbackProvider()
         try:
-            from llm import OpenAIProvider
+            try:
+                from .llm import OpenAIProvider
+            except ImportError:  # pragma: no cover
+                from llm import OpenAIProvider
 
-            self.provider = OpenAIProvider(api_key=api_key, model=model)
+            self.provider = OpenAIProvider(api_key=api_key, model=model or os.getenv("ATLAS_MODEL", "gpt-4o-mini"))
         except (ImportError, RuntimeError, ValueError):
             self.provider = LocalFallbackProvider()
 
     def rerank(self, query: str, results: List[FileEntry]) -> List[FileEntry]:
-        if not results:
-            return results
-        ranked = sorted(results, key=lambda item: (item.score, len(item.snippet)), reverse=True)
-        return ranked
+        return sorted(results, key=lambda item: (item.score, len(item.snippet)), reverse=True)
 
     def answer(self, question: str, context: List[str], sources: List[Dict[str, Any]]) -> str:
         return self.provider.answer(question, context, sources)
@@ -357,35 +280,63 @@ class RAGPipeline:
         self.indexer = indexer
         self.llm_client = llm_client or LLMClient()
 
-    def _build_context(self, question: str, top: int = 5) -> List[Dict[str, Any]]:
-        matches = self.indexer.search(question, top=top)
-        if not matches:
-            return []
-
-        source_docs: List[Dict[str, Any]] = []
-        for match in matches:
-            snippet = match.snippet.strip() or "No preview available."
-            source_docs.append(
-                {
-                    "path": match.path,
-                    "name": match.name,
-                    "type": match.type,
-                    "score": match.score,
-                    "snippet": snippet,
-                }
-            )
-        return source_docs
-
     def answer_question(self, question: str, top: int = 5) -> Dict[str, Any]:
-        documents = self._build_context(question, top=top)
-        context = [f"[{doc['path']}] {doc['snippet']}" for doc in documents]
-        sources = [{"path": doc["path"], "name": doc["name"], "type": doc["type"], "score": doc["score"]} for doc in documents]
+        hits = self.indexer.retrieve(question, top=top, mode="hybrid")
+        return self._answer_from_hits(question, hits)
 
+    def summarize_file(self, path: str, question: str | None = None, top: int = 6) -> Dict[str, Any]:
+        prompt = question or "Summarize this file, explain what it does, and identify important functions or classes."
+        chunks = self.indexer.chunks_for_file(path, question=prompt, top=top)
+        hits = [SearchHit(chunk=chunk, score=float(top - index)) for index, chunk in enumerate(chunks)]
+        return self._answer_from_hits(prompt, hits)
+
+    def summarize_folder(self, folder: str, question: str | None = None, top: int = 10) -> Dict[str, Any]:
+        prompt = question or "What is this project? Give a concise overview using the files in this folder."
+        chunks = self.indexer.chunks_for_folder(folder, question=prompt, top=top)
+        hits = [SearchHit(chunk=chunk, score=float(top - index)) for index, chunk in enumerate(chunks)]
+        return self._answer_from_hits(prompt, hits)
+
+    def _answer_from_hits(self, question: str, hits: List[SearchHit]) -> Dict[str, Any]:
+        selected = self._select_context(hits)
+        context = [self._format_context(hit.chunk) for hit in selected]
+        sources = self._sources_from_hits(selected)
         answer = self.llm_client.answer(question, context, sources)
-        return {
-            "answer": answer,
-            "sources": sources,
-            "context": context,
-        }
+        return {"answer": answer, "sources": sources, "context": context}
 
+    def _select_context(self, hits: List[SearchHit]) -> List[SearchHit]:
+        selected: List[SearchHit] = []
+        total_chars = 0
+        seen = set()
+        for hit in hits:
+            key = (hit.chunk.path, hit.chunk.chunk_index)
+            if key in seen:
+                continue
+            if total_chars + len(hit.chunk.text) > MAX_CONTEXT_CHARS and selected:
+                break
+            selected.append(hit)
+            seen.add(key)
+            total_chars += len(hit.chunk.text)
+        return selected
 
+    @staticmethod
+    def _format_context(chunk: DocumentChunk) -> str:
+        return f"[{chunk.path} | chunk {chunk.chunk_index + 1}]\n{chunk.text}"
+
+    @staticmethod
+    def _sources_from_hits(hits: List[SearchHit]) -> List[Dict[str, Any]]:
+        by_path: Dict[str, Dict[str, Any]] = {}
+        for hit in hits:
+            source = by_path.setdefault(
+                hit.chunk.path,
+                {
+                    "path": hit.chunk.path,
+                    "name": hit.chunk.name,
+                    "type": hit.chunk.extension.lstrip(".") or "file",
+                    "score": round(hit.score, 3),
+                    "snippets": [],
+                },
+            )
+            source["score"] = max(source["score"], round(hit.score, 3))
+            if len(source["snippets"]) < 2:
+                source["snippets"].append(make_snippet(hit.chunk.text, max_chars=260))
+        return sorted(by_path.values(), key=lambda item: item["score"], reverse=True)

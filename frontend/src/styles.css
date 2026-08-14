@@ -307,12 +307,43 @@ input:focus-visible {
 }
 
 .source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border-radius: 999px;
   padding: 5px 8px;
   background: rgba(56, 189, 248, 0.14);
   border: 1px solid rgba(56, 189, 248, 0.28);
   color: #e0f2fe;
   font-size: 0.76rem;
+}
+
+.source-chip small {
+  color: #bae6fd;
+}
+
+.snippet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.source-snippet {
+  border-left: 2px solid rgba(103, 232, 249, 0.4);
+  padding-left: 10px;
+  color: #cbd5e1;
+}
+
+.source-snippet strong {
+  display: block;
+  color: #f8fafc;
+  font-size: 0.8rem;
+  margin-bottom: 3px;
+}
+
+.source-snippet p {
+  font-size: 0.86rem;
 }
 
 .search-icon {
@@ -653,6 +684,11 @@ input:focus-visible {
     max-width: 60vw;
   }
 
+  .toolbar-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 
 @media (max-width: 520px) {
   .brand {
@@ -689,10 +725,5 @@ input:focus-visible {
   .toast {
     right: 16px;
     bottom: 16px;
-  }
-}
-  .toolbar-row {
-    flex-direction: column;
-    align-items: flex-start;
   }
 }

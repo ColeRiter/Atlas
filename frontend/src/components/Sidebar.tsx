@@ -2,10 +2,8 @@ import type { FC } from 'react';
 
 const navItems = [
   { label: 'Search', active: true },
-  { label: 'Recent' },
-  { label: 'Favorites' },
-  { label: 'Collections' },
-  { label: 'Settings' },
+  { label: 'Files' },
+  { label: 'AI' },
 ];
 
 export const Sidebar: FC = () => {
