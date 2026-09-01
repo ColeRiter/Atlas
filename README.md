@@ -119,7 +119,6 @@ Create your local environment variables before starting the backend.
 ### Windows PowerShell
 
 ```powershell
-$env:ATLAS_SCAN_ROOTS="C:\Users\kevin\Documents;C:\Users\kevin\OneDrive\Desktop"
 $env:ATLAS_OPENAI_API_KEY="your-api-key"
 $env:ATLAS_MODEL="gpt-4o-mini"
 ```
@@ -141,14 +140,12 @@ Important notes:
 ### 1. Backend dependencies
 
 ```powershell
-cd "C:\Users\kevin\OneDrive\Desktop\Atlas\backend"
 python -m pip install -r requirements.txt
 ```
 
 ### 2. Frontend dependencies
 
 ```powershell
-cd "C:\Users\kevin\OneDrive\Desktop\Atlas\frontend"
 npm install
 ```
 
@@ -159,22 +156,18 @@ npm install
 From the project root:
 
 ```powershell
-cd "C:\Users\kevin\OneDrive\Desktop\Atlas"
-$env:ATLAS_SCAN_ROOTS="C:\Users\kevin"
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ### Start the frontend
 
 ```powershell
-cd "C:\Users\kevin\OneDrive\Desktop\Atlas\frontend"
 npm run dev
 ```
 
 ### Start the Tauri desktop app
 
 ```powershell
-cd "C:\Users\kevin\OneDrive\Desktop\Atlas\frontend"
 npm run tauri dev
 ```
 
